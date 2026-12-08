@@ -106,7 +106,6 @@ class NS_Featured_Posts_Admin {
 
 		add_action( 'admin_init', array( $this, 'setup_custom_notice' ) );
 
-		add_action( 'wp_ajax_nopriv_nsfp_nsbl_get_posts', array( $this, 'get_posts_ajax_callback' ) );
 		add_action( 'wp_ajax_nsfp_nsbl_get_posts', array( $this, 'get_posts_ajax_callback' ) );
 	}
 
@@ -297,6 +296,10 @@ class NS_Featured_Posts_Admin {
 
 		if ( ! empty( $allowed ) ) {
 			foreach ( $allowed as $post_type ) {
+				if ( ! $this->can_toggle_featured_post_type( $post_type ) ) {
+					continue;
+				}
+
 				add_filter( 'manage_edit-' . $post_type . '_columns', array( $this, 'add_featured_column_heading' ), 2 );
 				add_action( 'manage_' . $post_type . '_posts_custom_column', array( $this, 'add_featured_column_content' ), 10, 2 );
 			}
@@ -326,11 +329,15 @@ class NS_Featured_Posts_Admin {
 	 */
 	public function add_featured_column_content( $column, $id ) {
 		if ( 'ns_featured_posts_col' === $column ) {
+			if ( ! $this->can_toggle_featured( $id ) ) {
+				return;
+			}
+
+			$ns_featured = get_post_meta( $id, '_is_ns_featured_post', true );
+
 			$class = '';
 
 			$classes = array( 'ns_featured_posts_icon' );
-
-			$ns_featured = get_post_meta( $id, '_is_ns_featured_post', true );
 
 			if ( 'yes' === $ns_featured ) {
 				$classes[] = 'selected';
@@ -341,22 +348,6 @@ class NS_Featured_Posts_Admin {
 				'data-post_id'   => $id,
 				'data-post_type' => get_post_type( $id ),
 			);
-
-			// Radio Mode.
-			$uno_post_types = (array) $this->options['nsfp_radio_mode'];
-
-			if ( in_array( get_post_type( $id ), $uno_post_types, true ) ) {
-				$attributes['data-uno'] = '';
-			}
-
-			// Max posts.
-			$max_posts = absint( $this->options['nsfp_max_posts'] );
-			$max_types = (array) $this->options['nsfp_max_types'];
-
-			if ( in_array( get_post_type( $id ), $max_types, true ) && ! isset( $attributes['data-uno'] ) ) {
-				$attributes['data-max_posts']  = $max_posts;
-				$attributes['data-max_status'] = '';
-			}
 
 			echo '<a ' . $this->render_attr( $attributes, false ) . '><span class="ticked dashicons dashicons-yes-alt"></span><span class="not-ticked dashicons dashicons-marker"></span></a>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		}
@@ -381,11 +372,6 @@ class NS_Featured_Posts_Admin {
 			wp_send_json( $output );
 		}
 
-		$uno = isset( $_POST['uno'] ) ? rest_sanitize_boolean( sanitize_text_field( wp_unslash( $_POST['uno'] ) ) ) : false;
-
-		$max_posts  = isset( $_POST['max_posts'] ) ? absint( sanitize_text_field( wp_unslash( $_POST['max_posts'] ) ) ) : 0;
-		$max_status = isset( $_POST['max_status'] ) ? rest_sanitize_boolean( sanitize_text_field( wp_unslash( $_POST['max_status'] ) ) ) : false;
-
 		$ns_featured = isset( $_POST['ns_featured'] ) ? sanitize_text_field( wp_unslash( $_POST['ns_featured'] ) ) : null;
 
 		$post_id = 0;
@@ -399,6 +385,30 @@ class NS_Featured_Posts_Admin {
 		if ( isset( $_POST['post_type'] ) ) {
 			$post_type = (string) sanitize_text_field( wp_unslash( $_POST['post_type'] ) );
 		}
+
+		$post = get_post( $post_id );
+
+		if ( ! $post || $post->post_type !== $post_type ) {
+			$output['message'] = esc_html__( 'Invalid post.', 'ns-featured-posts' );
+
+			wp_send_json( $output );
+		}
+
+		if ( ! in_array( $post_type, $this->get_allowed_post_types(), true ) ) {
+			$output['message'] = esc_html__( 'Post type not allowed.', 'ns-featured-posts' );
+
+			wp_send_json( $output );
+		}
+
+		if ( ! $this->can_toggle_featured( $post_id ) ) {
+			$output['message'] = esc_html__( 'Permission denied.', 'ns-featured-posts' );
+
+			wp_send_json( $output );
+		}
+
+		$uno        = in_array( $post_type, (array) $this->options['nsfp_radio_mode'], true );
+		$max_posts  = absint( $this->options['nsfp_max_posts'] );
+		$max_status = ! $uno && in_array( $post_type, (array) $this->options['nsfp_max_types'], true );
 
 		if ( ! empty( $post_id ) && ! empty( $post_type ) && null !== $ns_featured ) {
 			// Good.
@@ -429,6 +439,10 @@ class NS_Featured_Posts_Admin {
 
 				if ( ! empty( $all_ids ) ) {
 					foreach ( $all_ids as $item ) {
+						if ( ! $this->can_toggle_featured( $item ) ) {
+							continue;
+						}
+
 						delete_post_meta( $item, '_is_ns_featured_post' );
 					}
 				}
@@ -450,6 +464,55 @@ class NS_Featured_Posts_Admin {
 		do_action( 'ns_featured_post_status_changed', $post_id, $ns_featured );
 
 		wp_send_json( $output );
+	}
+
+	/**
+	 * Check whether the current user can toggle the featured status of a post.
+	 *
+	 * @since 4.1.0
+	 *
+	 * @param  int $post_id Post ID.
+	 * @return bool True if allowed.
+	 */
+	private function can_toggle_featured( $post_id ) {
+		$post_type = get_post_type( $post_id );
+
+		if ( ! $post_type ) {
+			return false;
+		}
+
+		$post_type_object = get_post_type_object( $post_type );
+
+		if ( ! $post_type_object ) {
+			return false;
+		}
+
+		// The edit_post meta capability is unusable for post types registered without meta capability mapping.
+		if ( $post_type_object->map_meta_cap && ! current_user_can( 'edit_post', $post_id ) ) {
+			return false;
+		}
+
+		// Featured is an editorial decision. Require capability to edit others' posts
+		// so Authors (who can only edit their own posts) cannot toggle it.
+		return current_user_can( $post_type_object->cap->edit_others_posts );
+	}
+
+	/**
+	 * Check whether the current user can toggle featured status for a post type.
+	 *
+	 * @since 4.1.0
+	 *
+	 * @param  string $post_type Post type.
+	 * @return bool True if allowed.
+	 */
+	private function can_toggle_featured_post_type( $post_type ) {
+		$post_type_object = get_post_type_object( $post_type );
+
+		if ( ! $post_type_object ) {
+			return false;
+		}
+
+		return current_user_can( $post_type_object->cap->edit_others_posts );
 	}
 
 	/**
@@ -486,7 +549,7 @@ class NS_Featured_Posts_Admin {
 			'meta_key'       => '_is_ns_featured_post', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 			'meta_value'     => 'yes', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
 			'post_type'      => $post_type,
-			'post_status'    => array( 'publish', 'pending', 'draft', 'auto-draft', 'future', 'private', 'inherit', 'trash' ),
+			'post_status'    => array( 'publish', 'pending', 'draft', 'future', 'private' ),
 		);
 
 		$all_posts = get_posts( $qargs );
@@ -525,7 +588,16 @@ class NS_Featured_Posts_Admin {
 			return;
 		}
 
-		if ( ! current_user_can( 'unfiltered_html' ) ) {
+		$can_toggle_any = false;
+
+		foreach ( $this->get_allowed_post_types() as $post_type ) {
+			if ( $this->can_toggle_featured_post_type( $post_type ) ) {
+				$can_toggle_any = true;
+				break;
+			}
+		}
+
+		if ( ! $can_toggle_any ) {
 			return;
 		}
 
@@ -557,6 +629,10 @@ class NS_Featured_Posts_Admin {
 		$screens = $allowed;
 
 		foreach ( $screens as $screen ) {
+			if ( ! $this->can_toggle_featured_post_type( $screen ) ) {
+				continue;
+			}
+
 			add_meta_box( 'nsfp_meta_box_featured', esc_html__( 'Featured', 'ns-featured-posts' ), array( $this, 'featured_metabox_callback' ), $screen, 'side' );
 		}
 	}
@@ -610,7 +686,7 @@ class NS_Featured_Posts_Admin {
 		}
 
 		// If our current user can't edit this post, bail.
-		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+		if ( ! $this->can_toggle_featured( $post_id ) ) {
 			return $post_id;
 		}
 
@@ -643,7 +719,9 @@ class NS_Featured_Posts_Admin {
 				// Max mode enabled.
 				$total_posts_count = $this->get_total_featured_count( $post_type );
 
-				if ( $total_posts_count < $max_posts ) {
+				$is_featured = 'yes' === get_post_meta( $post_id, '_is_ns_featured_post', true );
+
+				if ( $is_featured || $total_posts_count < $max_posts ) {
 					update_post_meta( $post_id, '_is_ns_featured_post', $target_status );
 				} else {
 					// Max limit reached.
@@ -794,7 +872,7 @@ class NS_Featured_Posts_Admin {
 			'posts_per_page' => -1,
 			'meta_key'       => '_is_ns_featured_post', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 			'meta_value'     => 'yes', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
-			'post_status'    => array( 'publish', 'pending', 'draft', 'auto-draft', 'future', 'private', 'inherit', 'trash' ),
+			'post_status'    => array( 'publish', 'pending', 'draft', 'future', 'private' ),
 		);
 
 		$postlist = get_posts( $args );
@@ -919,6 +997,10 @@ class NS_Featured_Posts_Admin {
 	 * @since 2.0.0
 	 */
 	public function get_posts_ajax_callback() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array(), 403 );
+		}
+
 		$output = array();
 
 		$posts = $this->get_blog_feed_items();

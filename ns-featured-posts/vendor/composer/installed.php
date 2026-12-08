@@ -3,7 +3,7 @@
         'name' => 'ernilambar/ns-featured-posts',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => '9c9e0adbbadc148779ece1c4f89dab46518e0f97',
+        'reference' => 'a3a824e18a4d4259c06fdb4285c84918a60ac4cd',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -13,7 +13,7 @@
         'ernilambar/ns-featured-posts' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => '9c9e0adbbadc148779ece1c4f89dab46518e0f97',
+            'reference' => 'a3a824e18a4d4259c06fdb4285c84918a60ac4cd',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

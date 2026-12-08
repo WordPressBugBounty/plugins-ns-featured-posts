@@ -26,6 +26,7 @@
                 "wp-coding-standards/wpcs": "^3.3"
             },
             "time": "2026-04-28T00:29:26+00:00",
+            "published-time": "2026-04-28T00:30:18+00:00",
             "type": "library",
             "installation-source": "dist",
             "notification-url": "https://packagist.org/downloads/",
@@ -77,6 +78,7 @@
                 "wp-coding-standards/wpcs": "^3.4"
             },
             "time": "2026-08-16T10:31:41+00:00",
+            "published-time": "2026-08-16T10:33:14+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
